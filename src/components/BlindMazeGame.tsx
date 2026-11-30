@@ -278,10 +278,14 @@ export function BlindMazeGame({
     setPhase('MEMORIZE');
   }, [boardSize, memorizeSeconds, mode, p1Name, p2Name]);
 
+  const onlineRoomCode = onlineRoom?.roomCode ?? null;
+  const hasOnlineMaze = Boolean(onlineMaze);
+  const onlineMazeRoundKey = onlineMaze?.roundKey ?? null;
+
   // Memorize countdown timer (Pause freezes countdown)
   useEffect(() => {
     if (effectivePhase !== 'MEMORIZE' || isPaused) return;
-    if (isOnline && !onlineMaze) return;
+    if (isOnline && !hasOnlineMaze) return;
 
     let last = performance.now();
     const timer = window.setInterval(() => {
@@ -299,8 +303,8 @@ export function BlindMazeGame({
           window.clearInterval(timer);
           soundEngine.playTurnAlert();
           if (isOnline) {
-            if (isHost && onlineRoom) {
-              void fbUpdate(getRoomGameStateRef(onlineRoom.roomCode, 'blindMaze'), {
+            if (isHost && onlineRoomCode) {
+              void fbUpdate(getRoomGameStateRef(onlineRoomCode, 'blindMaze'), {
                 phase: 'EXPLORE',
               });
             }
@@ -313,7 +317,15 @@ export function BlindMazeGame({
     }, 50);
 
     return () => window.clearInterval(timer);
-  }, [effectivePhase, isPaused, isOnline, onlineMaze, isHost, onlineRoom]);
+  }, [
+    effectivePhase,
+    isPaused,
+    isOnline,
+    hasOnlineMaze,
+    onlineMazeRoundKey,
+    isHost,
+    onlineRoomCode,
+  ]);
 
   // Solo elapsed timer during EXPLORE (Pause freezes timer)
   useEffect(() => {
@@ -559,6 +571,37 @@ export function BlindMazeGame({
     }
     return { p1Set, p2Set };
   }, [effectiveExplorers]);
+
+  const wallSegments = useMemo(() => {
+    if (!effectiveMaze) return [];
+    const segments: Array<{ key: string; x1: number; y1: number; x2: number; y2: number }> = [];
+    const { size, grid } = effectiveMaze;
+    for (let r = 0; r < size; r += 1) {
+      for (let c = 0; c < size; c += 1) {
+        const cell = grid[r]?.[c];
+        if (!cell) continue;
+        if (cell.walls.S && r < size - 1) {
+          segments.push({
+            key: `s-${r}-${c}`,
+            x1: c * 100,
+            y1: (r + 1) * 100,
+            x2: (c + 1) * 100,
+            y2: (r + 1) * 100,
+          });
+        }
+        if (cell.walls.E && c < size - 1) {
+          segments.push({
+            key: `e-${r}-${c}`,
+            x1: (c + 1) * 100,
+            y1: r * 100,
+            x2: (c + 1) * 100,
+            y2: (r + 1) * 100,
+          });
+        }
+      }
+    }
+    return segments;
+  }, [effectiveMaze]);
 
   const handleOnlineRematch = async () => {
     if (!onlineRoom || !isHost || isRematching) return;
@@ -1033,7 +1076,7 @@ export function BlindMazeGame({
                         return (
                           <div
                             key={`${cell.r}-${cell.c}`}
-                            className={`relative flex items-center justify-center border border-slate-800/45 ${cellBg}`}
+                            className={`relative flex items-center justify-center border border-[#6B61FF]/15 ${cellBg}`}
                           >
                             {/* Forward Sightline Beam & Facing-Edge Indicator Light */}
                             {activeHere && activeExplorer && (
@@ -1063,12 +1106,12 @@ export function BlindMazeGame({
 
                             {/* S / E Markers only during MEMORIZE and RESULT */}
                             {showWalls && isStart && !p1Here && !p2Here && (
-                              <span className="font-mono text-xs font-extrabold text-sky-400 sm:text-sm">
+                              <span className="z-10 font-mono text-xs font-extrabold text-sky-300 sm:text-sm">
                                 S
                               </span>
                             )}
                             {showWalls && isExit && !p1Here && !p2Here && (
-                              <span className="font-mono text-xs font-extrabold text-emerald-400 sm:text-sm">
+                              <span className="z-10 font-mono text-xs font-extrabold text-emerald-300 sm:text-sm">
                                 E
                               </span>
                             )}
@@ -1081,20 +1124,6 @@ export function BlindMazeGame({
                               >
                                 {isExit ? 'E' : 'S'}
                               </span>
-                            )}
-
-                            {/* Internal Walls: only visible in MEMORIZE and RESULT */}
-                            {showWalls && cell.walls.S && cell.r < effectiveMaze.size - 1 && (
-                              <div
-                                aria-hidden="true"
-                                className="pointer-events-none absolute -bottom-[2px] left-0 right-0 z-10 h-[4px] bg-slate-200"
-                              />
-                            )}
-                            {showWalls && cell.walls.E && cell.c < effectiveMaze.size - 1 && (
-                              <div
-                                aria-hidden="true"
-                                className="pointer-events-none absolute bottom-0 right-[-2px] top-0 z-10 w-[4px] bg-slate-200"
-                              />
                             )}
 
                             {/* Player Tokens with Orthogonal 12/3/6/9 O'Clock Symmetrical Pointer */}
@@ -1165,6 +1194,59 @@ export function BlindMazeGame({
                       }),
                     )}
                   </div>
+
+                  {/* Dedicated SVG Neon Wall Overlay (visible only in MEMORIZE and RESULT) */}
+                  {showWalls && (
+                    <svg
+                      aria-hidden="true"
+                      viewBox={`0 0 ${effectiveMaze.size * 100} ${effectiveMaze.size * 100}`}
+                      preserveAspectRatio="none"
+                      className="pointer-events-none absolute inset-0 z-10 h-full w-full"
+                    >
+                      <rect
+                        x={3}
+                        y={3}
+                        width={effectiveMaze.size * 100 - 6}
+                        height={effectiveMaze.size * 100 - 6}
+                        rx={8}
+                        fill="none"
+                        stroke="#6B61FF"
+                        strokeOpacity={0.65}
+                        strokeWidth={6}
+                      />
+                      <g
+                        stroke="#6B61FF"
+                        strokeOpacity={0.55}
+                        strokeWidth={16}
+                        strokeLinecap="round"
+                      >
+                        {wallSegments.map((seg) => (
+                          <line
+                            key={`glow-${seg.key}`}
+                            x1={seg.x1}
+                            y1={seg.y1}
+                            x2={seg.x2}
+                            y2={seg.y2}
+                          />
+                        ))}
+                      </g>
+                      <g
+                        stroke="#38BDF8"
+                        strokeWidth={7.5}
+                        strokeLinecap="round"
+                      >
+                        {wallSegments.map((seg) => (
+                          <line
+                            key={`core-${seg.key}`}
+                            x1={seg.x1}
+                            y1={seg.y1}
+                            x2={seg.x2}
+                            y2={seg.y2}
+                          />
+                        ))}
+                      </g>
+                    </svg>
+                  )}
                 </div>
               </div>
             </SquareBoardBox>
