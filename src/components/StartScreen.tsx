@@ -1,22 +1,29 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowRight, Eye, EyeOff, Loader2, Lock, Sparkles } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, KeyRound, Loader2, Lock, Sparkles } from 'lucide-react';
+import type { WordChainEngineMode } from '../services/wordChainApi';
 
 interface StartScreenProps {
   isStartingSolo: boolean;
   isStartingSetter: boolean;
   errorMessage: string | null;
+  engineMode: WordChainEngineMode;
+  hasBrowserKey: boolean;
   onStartSolo: () => void;
   onStartSetter: (customWord: string) => void;
   onClearError: () => void;
+  onOpenApiKeyModal: () => void;
 }
 
 export function StartScreen({
   isStartingSolo,
   isStartingSetter,
   errorMessage,
+  engineMode,
+  hasBrowserKey,
   onStartSolo,
   onStartSetter,
   onClearError,
+  onOpenApiKeyModal,
 }: StartScreenProps) {
   const [customWord, setCustomWord] = useState('');
   const [showWord, setShowWord] = useState(false);
@@ -30,6 +37,13 @@ export function StartScreen({
     onStartSetter(trimmed);
   };
 
+  const engineLabel =
+    engineMode === 'backend'
+      ? '서버 AI 연결됨 · 자동 채점'
+      : engineMode === 'client-ai'
+        ? '브라우저 Gemini API 키 적용됨 · AI 채점'
+        : '내장 한국어 단어·연상 엔진 · 키 없이 바로 플레이';
+
   return (
     <main className="mx-auto w-full max-w-5xl px-4 py-8 sm:px-6 sm:py-12">
       <section className="mx-auto max-w-2xl text-center">
@@ -40,8 +54,25 @@ export function StartScreen({
           단어의 의미 결을 따라 정답을 찾으세요
         </h1>
         <p className="mt-3 text-sm leading-relaxed text-white/80 sm:text-base [text-wrap:balance]">
-          힌트 단어를 입력하면 AI가 한국어 연상·의미 채점 기준에 따라 유사도를 0%에서 100%로 계산합니다.
+          힌트 단어를 입력하면 한국어 연상·의미 채점 기준에 따라 유사도를 0%에서 100%로 계산합니다.
         </p>
+
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-3 text-xs text-white/75">
+          <span className="font-semibold text-[#FFD21E]">{engineLabel}</span>
+          {engineMode !== 'backend' && (
+            <>
+              <span aria-hidden="true" className="text-white/30">·</span>
+              <button
+                type="button"
+                onClick={onOpenApiKeyModal}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-xl border-2 border-[#2B2857] bg-[#1D1B3D] px-3.5 py-2 text-xs font-extrabold text-white shadow-[0_3px_0_#15132d] transition-colors hover:border-[#6B61FF] hover:text-[#FFD21E] whitespace-nowrap shrink-0"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-[#FFD21E]" aria-hidden="true" />
+                <span>{hasBrowserKey ? 'API 키 관리' : 'Gemini API 키 설정'}</span>
+              </button>
+            </>
+          )}
+        </div>
       </section>
 
       {errorMessage && (

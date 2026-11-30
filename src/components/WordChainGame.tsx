@@ -6,6 +6,7 @@ import {
   Flag,
   HelpCircle,
   Home,
+  KeyRound,
   Loader2,
   Lock,
   RotateCcw,
@@ -21,18 +22,28 @@ import {
   resolveHostRole,
 } from '../services/onlineRoom';
 import {
+  clearStoredGeminiApiKey,
+  getEffectiveEngineMode,
+  getStoredGeminiApiKey,
+  giveUpWordChainGame,
+  guessWordChainAnswer,
+  probeWordChainBackend,
+  sanitizeDisplayWord,
+  saveStoredGeminiApiKey,
+  startWordChainGame,
+  submitWordChainHint,
+  type WordChainEngineMode,
+} from '../services/wordChainApi';
+import {
   getSimilarityLabel,
   getSimilarityTier,
   type GameMode,
   type GamePhase,
-  type GiveUpResponse,
-  type GuessAnswerResponse,
   type HintEntry,
-  type StartGameResponse,
-  type SubmitHintResponse,
 } from '../types';
 import type { OnlineGameSharedProps, OnlineRole, OnlineWordChainState } from '../types/online';
 import { soundEngine } from '../utils/sound';
+import { ApiKeyModal } from './ApiKeyModal';
 import { GameBoardLayout } from './GameBoardLayout';
 import { HintRow } from './HintRow';
 import { ResultSummary } from './ResultSummary';
@@ -40,58 +51,6 @@ import { StartScreen } from './StartScreen';
 import { VictoryConfetti } from './VictoryConfetti';
 
 const ONLINE_SHOT_CLOCK_SEC = 45;
-const API_REQUEST_TIMEOUT_MS = 18000;
-
-function sanitizeDisplayWord(raw: string): string {
-  return raw.trim().replace(/\s+/g, ' ');
-}
-
-async function postGameApi<T>(
-  url: string,
-  body: Record<string, unknown>,
-  timeoutMs = API_REQUEST_TIMEOUT_MS,
-): Promise<T> {
-  const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-
-    const rawText = await res.text();
-    let parsed: (T & { error?: unknown }) | null = null;
-    try {
-      parsed = JSON.parse(rawText) as T & { error?: unknown };
-    } catch {
-      throw new Error(
-        `[HTTP ${res.status}] 서버 응답이 올바른 JSON 형식이 아닙니다. 백엔드 서버 상태를 확인해 주세요.`,
-      );
-    }
-
-    if (!res.ok) {
-      const serverMsg =
-        parsed && typeof parsed.error === 'string' && parsed.error.trim()
-          ? parsed.error.trim()
-          : `요청 처리에 실패했습니다.`;
-      throw new Error(
-        serverMsg.startsWith('[HTTP ') ? serverMsg : `[HTTP ${res.status}] ${serverMsg}`,
-      );
-    }
-
-    return parsed;
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      throw new Error('요청 시간이 초과되었습니다 (18초). 다시 시도해 주세요.');
-    }
-    throw err;
-  } finally {
-    window.clearTimeout(timer);
-  }
-}
 
 interface WordChainGameProps extends OnlineGameSharedProps {
   onBackToLobby: () => void;
@@ -142,6 +101,9 @@ export function WordChainGame({
   const [confirmingGiveUp, setConfirmingGiveUp] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [errorToast, setErrorToast] = useState<string | null>(null);
+  const [browserApiKey, setBrowserApiKey] = useState<string>(() => getStoredGeminiApiKey());
+  const [engineMode, setEngineMode] = useState<WordChainEngineMode>(() => getEffectiveEngineMode());
+  const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
 
   // Online shot clock + server session ref
   const [shotClock, setShotClock] = useState<number>(ONLINE_SHOT_CLOCK_SEC);
@@ -158,6 +120,16 @@ export function WordChainGame({
   const showErrorNotice = useCallback((msg: string) => {
     setErrorMessage(msg);
     setErrorToast(msg);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void probeWordChainBackend().then((detected) => {
+      if (active) setEngineMode(detected);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -227,9 +199,8 @@ export function WordChainGame({
         roundKey: matchNumber,
       } satisfies OnlineWordChainState);
 
-      const started = await postGameApi<StartGameResponse>('/api/game/start', {
-        mode: 'solo',
-      });
+      const started = await startWordChainGame({ mode: 'solo' });
+      setEngineMode(started.engine);
       hostSessionIdRef.current = started.sessionId;
 
       await fbUpdate(stateRef, {
@@ -293,7 +264,7 @@ export function WordChainGame({
             throw new Error('힌트 단어를 1~25자 이내로 입력해 주세요.');
           }
 
-          const data = await postGameApi<SubmitHintResponse>('/api/game/hint', {
+          const data = await submitWordChainHint({
             sessionId: hostSessionId,
             word: rawWord,
           });
@@ -330,7 +301,7 @@ export function WordChainGame({
           });
         } else if (req.type === 'guess') {
           const rawWord = sanitizeDisplayWord(req.word);
-          const data = await postGameApi<GuessAnswerResponse>('/api/game/guess', {
+          const data = await guessWordChainAnswer({
             sessionId: hostSessionId,
             word: rawWord,
           });
@@ -357,7 +328,7 @@ export function WordChainGame({
             });
           }
         } else if (req.type === 'giveup') {
-          const data = await postGameApi<GiveUpResponse>('/api/game/give-up', {
+          const data = await giveUpWordChainGame({
             sessionId: hostSessionId,
           });
           await fbUpdate(stateRef, {
@@ -513,7 +484,8 @@ export function WordChainGame({
         payload.customWord = rawCustom;
       }
 
-      const data = await postGameApi<StartGameResponse>('/api/game/start', payload);
+      const data = await startWordChainGame(payload);
+      setEngineMode(data.engine);
 
       resetRoundState();
       setSessionId(data.sessionId);
@@ -586,7 +558,7 @@ export function WordChainGame({
     setIsSubmittingHint(true);
 
     try {
-      const data = await postGameApi<SubmitHintResponse>('/api/game/hint', {
+      const data = await submitWordChainHint({
         sessionId,
         word,
       });
@@ -631,7 +603,7 @@ export function WordChainGame({
     setIsSubmittingGuess(true);
 
     try {
-      const data = await postGameApi<GuessAnswerResponse>('/api/game/guess', {
+      const data = await guessWordChainAnswer({
         sessionId,
         word,
       });
@@ -680,7 +652,7 @@ export function WordChainGame({
     setIsGivingUp(true);
 
     try {
-      const data = await postGameApi<GiveUpResponse>('/api/game/give-up', {
+      const data = await giveUpWordChainGame({
         sessionId,
       });
       setRevealedWord(data.targetWord);
@@ -716,6 +688,31 @@ export function WordChainGame({
     }
   };
 
+  const handleSaveBrowserKey = (rawKey: string) => {
+    const saved = saveStoredGeminiApiKey(rawKey);
+    setBrowserApiKey(saved);
+    setEngineMode(getEffectiveEngineMode());
+    setErrorMessage(null);
+  };
+
+  const handleClearBrowserKey = () => {
+    clearStoredGeminiApiKey();
+    setBrowserApiKey('');
+    setEngineMode(getEffectiveEngineMode());
+    setErrorMessage(null);
+  };
+
+  const apiKeyModal = (
+    <ApiKeyModal
+      open={apiKeyModalOpen}
+      engineMode={engineMode}
+      currentKey={browserApiKey}
+      onSaveKey={handleSaveBrowserKey}
+      onClearKey={handleClearBrowserKey}
+      onClose={() => setApiKeyModalOpen(false)}
+    />
+  );
+
   const toastBanner = errorToast ? (
     <div
       role="alert"
@@ -737,6 +734,7 @@ export function WordChainGame({
     return (
       <>
         {toastBanner}
+        {apiKeyModal}
         <div className="flex h-full min-h-[60dvh] flex-col items-center justify-center gap-3 px-4 text-center">
           <div className="arcade-panel max-w-md space-y-3 rounded-3xl p-6">
             {!onlineWord?.lastError ? (
@@ -746,21 +744,33 @@ export function WordChainGame({
             )}
             <p className="text-base font-extrabold text-white">
               {onlineWord?.lastError
-                ? 'AI 단어 출제를 완료하지 못했습니다'
-                : `방장(${onlineRoom?.players?.[hostRole]?.nickname ?? hostRole})이 AI 단어를 출제하고 있습니다...`}
+                ? '단어 출제를 완료하지 못했습니다'
+                : `방장(${onlineRoom?.players?.[hostRole]?.nickname ?? hostRole})이 단어를 출제하고 있습니다...`}
             </p>
             {onlineWord?.lastError && (
               <div className="space-y-2 rounded-2xl border-2 border-rose-400 bg-[#121026] px-4 py-3 text-xs text-rose-200">
                 <p>{onlineWord.lastError}</p>
                 {isHost && (
-                  <button
-                    type="button"
-                    onClick={() => void startOnlineHostMatch()}
-                    className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-[#FFD21E] px-3 py-1.5 text-xs font-extrabold text-[#121026] shadow-[0_3px_0_#9E7D00] hover:bg-[#FF61D2]"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>다시 출제 시도</span>
-                  </button>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void startOnlineHostMatch()}
+                      className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl bg-[#FFD21E] px-3 py-1.5 text-xs font-extrabold text-[#121026] shadow-[0_3px_0_#9E7D00] hover:bg-[#FF61D2] whitespace-nowrap"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>다시 출제 시도</span>
+                    </button>
+                    {engineMode !== 'backend' && (
+                      <button
+                        type="button"
+                        onClick={() => setApiKeyModalOpen(true)}
+                        className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-xl border-2 border-[#2B2857] bg-[#1D1B3D] px-3 py-1.5 text-xs font-bold text-white hover:border-[#6B61FF] whitespace-nowrap"
+                      >
+                        <KeyRound className="h-3.5 w-3.5 text-[#FFD21E]" aria-hidden="true" />
+                        <span>API 키 설정</span>
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
             )}
@@ -871,12 +881,13 @@ export function WordChainGame({
     return (
       <>
         {toastBanner}
+        {apiKeyModal}
         <div className="h-full overflow-y-auto">
           <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 px-4 pt-4 sm:px-6">
             <button
               type="button"
               onClick={onBackToLobby}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border-2 border-[#2B2857] bg-[#1D1B3D] px-3 py-1 text-xs font-bold text-white shadow-[0_3px_0_#15132d] transition-colors hover:border-[#6B61FF] hover:text-[#FFD21E] whitespace-nowrap"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border-2 border-[#2B2857] bg-[#1D1B3D] px-3 py-1.5 text-xs font-bold text-white shadow-[0_3px_0_#15132d] transition-colors hover:border-[#6B61FF] hover:text-[#FFD21E] whitespace-nowrap"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               <span>로비로 돌아가기</span>
@@ -886,9 +897,12 @@ export function WordChainGame({
             isStartingSolo={isStartingSolo}
             isStartingSetter={isStartingSetter}
             errorMessage={errorMessage}
+            engineMode={engineMode}
+            hasBrowserKey={Boolean(browserApiKey)}
             onStartSolo={() => startGame('solo')}
             onStartSetter={(word) => startGame('setter', word)}
             onClearError={() => setErrorMessage(null)}
+            onOpenApiKeyModal={() => setApiKeyModalOpen(true)}
           />
         </div>
       </>
@@ -900,13 +914,14 @@ export function WordChainGame({
     return (
       <>
         {toastBanner}
+        {apiKeyModal}
         <div className="h-full overflow-y-auto">
           {phase === 'VICTORY' && <VictoryConfetti />}
           <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-4 px-4 pt-4 sm:px-6">
             <button
               type="button"
               onClick={handleReturnToTitle}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border-2 border-[#2B2857] bg-[#1D1B3D] px-3 py-1 text-xs font-bold text-white shadow-[0_3px_0_#15132d] transition-colors hover:border-[#6B61FF] hover:text-[#FFD21E] whitespace-nowrap"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border-2 border-[#2B2857] bg-[#1D1B3D] px-3 py-1.5 text-xs font-bold text-white shadow-[0_3px_0_#15132d] transition-colors hover:border-[#6B61FF] hover:text-[#FFD21E] whitespace-nowrap"
             >
               <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
               <span>모드 선택으로</span>
@@ -940,6 +955,7 @@ export function WordChainGame({
   return (
     <>
       {toastBanner}
+      {apiKeyModal}
       <GameBoardLayout
         scrollableMain
       onlineReactionBar={onlineReactionBar}
@@ -996,6 +1012,18 @@ export function WordChainGame({
             <span className="font-mono font-bold tabular-nums text-white">
               도전 {activeAnswerAttempts}
             </span>
+            {engineMode !== 'backend' && (!isOnline || isHost) && (
+              <button
+                type="button"
+                onClick={() => setApiKeyModalOpen(true)}
+                aria-label="Gemini API 키 설정"
+                title={browserApiKey ? '브라우저 Gemini API 키 적용됨' : '내장 연상 모드 (API 키 설정)'}
+                className="ml-0.5 inline-flex h-7 items-center gap-1 rounded-lg border border-[#2B2857] bg-[#121026] px-2 text-[11px] font-bold text-[#FFD21E] transition-colors hover:border-[#6B61FF] whitespace-nowrap"
+              >
+                <KeyRound className="h-3 w-3" aria-hidden="true" />
+                <span className="hidden sm:inline">{browserApiKey ? 'AI 키' : '내장'}</span>
+              </button>
+            )}
             {isOnline && (
               <div className="ml-1 flex items-center gap-1 rounded-xl border-2 border-[#2B2857] bg-[#121026] px-2 py-0.5">
                 <Clock
