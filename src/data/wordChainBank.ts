@@ -408,6 +408,50 @@ export function pickCuratedSoloWord(recentWords: string[]): string {
   return picked.word;
 }
 
+export function pickCuratedCandidateWords(excludeWords: string[], count = 5): string[] {
+  const excludeNorms = excludeWords.map(normalizeKoreanWord);
+  const fullExcludeSet = new Set(excludeNorms);
+  const latestBatchSet = new Set(excludeNorms.slice(-count));
+
+  const shuffle = <T,>(items: T[]): T[] => [...items].sort(() => Math.random() - 0.5);
+
+  const primaryPool = shuffle(
+    CURATED_WORD_BANK.filter((entry) => !fullExcludeSet.has(normalizeKoreanWord(entry.word))),
+  );
+  const secondaryPool = shuffle(
+    CURATED_WORD_BANK.filter(
+      (entry) =>
+        fullExcludeSet.has(normalizeKoreanWord(entry.word)) &&
+        !latestBatchSet.has(normalizeKoreanWord(entry.word)),
+    ),
+  );
+  const fallbackPool = shuffle(CURATED_WORD_BANK);
+
+  const picked: string[] = [];
+  const pickedNorms = new Set<string>();
+  const usedCategories = new Set<string>();
+
+  const tryAddFrom = (pool: CuratedWordEntry[], preferDiverseCategory: boolean) => {
+    for (const entry of pool) {
+      if (picked.length >= count) break;
+      const norm = normalizeKoreanWord(entry.word);
+      if (pickedNorms.has(norm)) continue;
+      if (preferDiverseCategory && usedCategories.has(entry.category)) continue;
+      picked.push(entry.word);
+      pickedNorms.add(norm);
+      usedCategories.add(entry.category);
+    }
+  };
+
+  tryAddFrom(primaryPool, true);
+  tryAddFrom(primaryPool, false);
+  tryAddFrom(secondaryPool, true);
+  tryAddFrom(secondaryPool, false);
+  tryAddFrom(fallbackPool, false);
+
+  return picked.slice(0, count);
+}
+
 /**
  * Deterministic Korean associative + morphological similarity scorer
  * used when running in built-in (keyless) mode on static hosting.

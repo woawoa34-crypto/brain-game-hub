@@ -308,6 +308,90 @@ async function generateSoloKoreanNoun(apiKey: string): Promise<string> {
   return parsedWord;
 }
 
+async function generateCandidateKoreanNouns(
+  apiKey: string,
+  excludeWords: string[] = [],
+): Promise<string[]> {
+  const ai = getGeminiClient(apiKey);
+  const shuffledThemes = [...SOLO_THEMES].sort(() => Math.random() - 0.5).slice(0, 5);
+  const cleanExcludes = excludeWords
+    .map((w) => sanitizeDisplayWord(w).replace(/\s+/g, ''))
+    .filter(Boolean)
+    .slice(-40);
+  const excludeSet = new Set(cleanExcludes.map((w) => normalizeWord(w)));
+  const avoidCombined = [...new Set([...cleanExcludes, ...recentSoloWords])].slice(-45);
+  const avoidList = avoidCombined.length > 0 ? avoidCombined.join(', ') : '없음';
+
+  const response = await withRetry(() =>
+    ai.models.generateContent({
+      model: WORD_GENERATION_MODEL,
+      contents: `한국어 단어 유사도 추리 게임 '말결'의 출제자 모드에서 출제자가 선택할 서로 다른 주제의 한국어 일반 명사 후보를 7개 추천해줘.
+주제 힌트: ${shuffledThemes.join(', ')}
+조건:
+- 누구나 일상에서 잘 아는 한국어 일반 명사 (2~4글자 권장, 띄어쓰기 없이 한 단어)
+- 서로 의미나 범주가 겹치지 않도록 다양하게 구성
+- 고유명사, 브랜드명, 줄임말, 신조어, 전문 학술 용어 제외
+- 다음 단어는 절대 제외: ${avoidList}
+반드시 JSON으로만 응답해줘.`,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            words: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.STRING,
+                description: '띄어쓰기 없는 한국어 일반 명사',
+              },
+              description: '서로 다른 주제의 한국어 일반 명사 후보 목록',
+            },
+          },
+          required: ['words'],
+        },
+      },
+    }),
+  );
+
+  const rawText = (response.text ?? '').trim();
+  const parsed = safeParseJsonObject<{ words?: unknown }>(rawText);
+  const rawList = Array.isArray(parsed?.words) ? parsed.words : [];
+
+  const seen = new Set<string>();
+  const picked: string[] = [];
+
+  for (const item of rawList) {
+    if (typeof item !== 'string') continue;
+    const clean = sanitizeDisplayWord(item).replace(/\s+/g, '');
+    if (!clean || clean.length < 1 || clean.length > 12) continue;
+    const norm = normalizeWord(clean);
+    if (seen.has(norm) || excludeSet.has(norm)) continue;
+    seen.add(norm);
+    picked.push(clean);
+    if (picked.length === 5) break;
+  }
+
+  if (picked.length < 5) {
+    for (const item of rawList) {
+      if (typeof item !== 'string') continue;
+      const clean = sanitizeDisplayWord(item).replace(/\s+/g, '');
+      if (!clean || clean.length < 1 || clean.length > 12) continue;
+      const norm = normalizeWord(clean);
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      picked.push(clean);
+      if (picked.length === 5) break;
+    }
+  }
+
+  if (picked.length < 5) {
+    throw new Error('AI가 추천 단어 5개를 올바른 형식으로 생성하지 못했습니다. 다시 시도해 주세요.');
+  }
+
+  return picked;
+}
+
 function getFriendlyApiError(error: unknown): { status: number; message: string } {
   const rawMessage = error instanceof Error ? error.message : String(error);
   const rawStatus =
@@ -355,6 +439,21 @@ async function createApp() {
     res.json({
       hasServerKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
     });
+  });
+
+  app.post('/api/game/candidates', async (req: Request, res: Response) => {
+    try {
+      const apiKey = resolveServerApiKey();
+      const body = req.body as { excludeWords?: unknown };
+      const excludeWords = Array.isArray(body?.excludeWords)
+        ? body.excludeWords.filter((w): w is string => typeof w === 'string').slice(-40)
+        : [];
+      const words = await generateCandidateKoreanNouns(apiKey, excludeWords);
+      res.json({ words });
+    } catch (error) {
+      const { status, message } = getFriendlyApiError(error);
+      res.status(status).json({ error: message });
+    }
   });
 
   app.post('/api/game/start', async (req: Request, res: Response) => {

@@ -23,6 +23,7 @@ import {
 } from '../services/onlineRoom';
 import {
   clearStoredGeminiApiKey,
+  fetchSetterWordCandidates,
   getEffectiveEngineMode,
   getStoredGeminiApiKey,
   giveUpWordChainGame,
@@ -105,6 +106,12 @@ export function WordChainGame({
   const [engineMode, setEngineMode] = useState<WordChainEngineMode>(() => getEffectiveEngineMode());
   const [apiKeyModalOpen, setApiKeyModalOpen] = useState(false);
 
+  const [setterCandidates, setSetterCandidates] = useState<string[]>([]);
+  const [isLoadingCandidates, setIsLoadingCandidates] = useState(false);
+  const [candidatesError, setCandidatesError] = useState<string | null>(null);
+  const candidateHistoryRef = useRef<string[]>([]);
+  const candidateFetchSeqRef = useRef<number>(0);
+
   // Online shot clock + server session ref
   const [shotClock, setShotClock] = useState<number>(ONLINE_SHOT_CLOCK_SEC);
   const [isRematching, setIsRematching] = useState(false);
@@ -122,15 +129,46 @@ export function WordChainGame({
     setErrorToast(msg);
   }, []);
 
+  const loadSetterCandidates = useCallback(async () => {
+    if (isOnline) return;
+    const seq = ++candidateFetchSeqRef.current;
+    setIsLoadingCandidates(true);
+    setCandidatesError(null);
+
+    try {
+      const result = await fetchSetterWordCandidates(candidateHistoryRef.current);
+      if (seq !== candidateFetchSeqRef.current) return;
+      setEngineMode(result.engine);
+      setSetterCandidates(result.words);
+      candidateHistoryRef.current = [
+        ...candidateHistoryRef.current,
+        ...result.words,
+      ].slice(-40);
+    } catch (err) {
+      if (seq !== candidateFetchSeqRef.current) return;
+      const msg =
+        err instanceof Error ? err.message : '추천 단어 5개를 불러오지 못했습니다.';
+      setCandidatesError(msg);
+    } finally {
+      if (seq === candidateFetchSeqRef.current) {
+        setIsLoadingCandidates(false);
+      }
+    }
+  }, [isOnline]);
+
   useEffect(() => {
     let active = true;
     void probeWordChainBackend().then((detected) => {
-      if (active) setEngineMode(detected);
+      if (!active) return;
+      setEngineMode(detected);
+      if (!isOnline) {
+        void loadSetterCandidates();
+      }
     });
     return () => {
       active = false;
     };
-  }, []);
+  }, [isOnline, loadSetterCandidates]);
 
   useEffect(() => {
     if (!errorToast) return;
@@ -510,6 +548,9 @@ export function WordChainGame({
     resetRoundState();
     setSessionId(null);
     setPhase('TITLE');
+    if (!isOnline) {
+      void loadSetterCandidates();
+    }
   };
 
   const dispatchOnlineRequest = async (type: 'hint' | 'guess' | 'giveup', word: string) => {
@@ -693,6 +734,9 @@ export function WordChainGame({
     setBrowserApiKey(saved);
     setEngineMode(getEffectiveEngineMode());
     setErrorMessage(null);
+    if (!isOnline && phase === 'TITLE') {
+      void loadSetterCandidates();
+    }
   };
 
   const handleClearBrowserKey = () => {
@@ -700,6 +744,9 @@ export function WordChainGame({
     setBrowserApiKey('');
     setEngineMode(getEffectiveEngineMode());
     setErrorMessage(null);
+    if (!isOnline && phase === 'TITLE') {
+      void loadSetterCandidates();
+    }
   };
 
   const apiKeyModal = (
@@ -899,6 +946,10 @@ export function WordChainGame({
             errorMessage={errorMessage}
             engineMode={engineMode}
             hasBrowserKey={Boolean(browserApiKey)}
+            setterCandidates={setterCandidates}
+            isLoadingCandidates={isLoadingCandidates}
+            candidatesError={candidatesError}
+            onRefreshCandidates={() => void loadSetterCandidates()}
             onStartSolo={() => startGame('solo')}
             onStartSetter={(word) => startGame('setter', word)}
             onClearError={() => setErrorMessage(null)}

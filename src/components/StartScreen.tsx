@@ -1,5 +1,13 @@
-import { useState, type FormEvent } from 'react';
-import { ArrowRight, Eye, EyeOff, KeyRound, Loader2, Lock, Sparkles } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import {
+  ArrowRight,
+  Check,
+  KeyRound,
+  Loader2,
+  Lock,
+  RefreshCw,
+  Sparkles,
+} from 'lucide-react';
 import type { WordChainEngineMode } from '../services/wordChainApi';
 
 interface StartScreenProps {
@@ -8,6 +16,10 @@ interface StartScreenProps {
   errorMessage: string | null;
   engineMode: WordChainEngineMode;
   hasBrowserKey: boolean;
+  setterCandidates: string[];
+  isLoadingCandidates: boolean;
+  candidatesError: string | null;
+  onRefreshCandidates: () => void;
   onStartSolo: () => void;
   onStartSetter: (customWord: string) => void;
   onClearError: () => void;
@@ -20,21 +32,29 @@ export function StartScreen({
   errorMessage,
   engineMode,
   hasBrowserKey,
+  setterCandidates,
+  isLoadingCandidates,
+  candidatesError,
+  onRefreshCandidates,
   onStartSolo,
   onStartSetter,
   onClearError,
   onOpenApiKeyModal,
 }: StartScreenProps) {
-  const [customWord, setCustomWord] = useState('');
-  const [showWord, setShowWord] = useState(false);
+  const [selectedWord, setSelectedWord] = useState<string>('');
 
   const isBusy = isStartingSolo || isStartingSetter;
 
+  // Reset selected candidate whenever the 5-word list refreshes
+  useEffect(() => {
+    setSelectedWord((prev) => (prev && setterCandidates.includes(prev) ? prev : ''));
+  }, [setterCandidates]);
+
   const handleSetterSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const trimmed = customWord.trim();
-    if (!trimmed || isBusy) return;
-    onStartSetter(trimmed);
+    const chosen = selectedWord.trim();
+    if (!chosen || isBusy || isLoadingCandidates) return;
+    onStartSetter(chosen);
   };
 
   const engineLabel =
@@ -129,56 +149,121 @@ export function StartScreen({
           </div>
         </div>
 
-        {/* Setter Mode */}
+        {/* Setter Mode: Pick 1 of 5 AI-suggested words with Refresh */}
         <div className="arcade-card flex flex-col justify-between rounded-[24px] p-6 sm:p-7">
           <div>
             <div className="flex items-center gap-2 font-mono text-xs font-bold text-[#FF61D2]">
               <Lock className="h-4 w-4 shrink-0" aria-hidden="true" />
-              <span>직접 출제 · 마스킹 보호</span>
+              <span>AI 추천 5선 · 마스킹 보호</span>
             </div>
             <h2 className="font-display mt-2 text-2xl font-bold text-white sm:text-3xl">
               출제자 모드
             </h2>
             <p className="mt-2 text-sm leading-relaxed text-white/75">
-              출제자가 정답 단어를 직접 입력하고 시작하면 화면에서 즉시 숨겨집니다.
-              친구와 한 화면을 번갈아 보며 문제를 내고 맞혀보세요.
+              AI가 추천하는 5개의 예시 단어 중 하나를 골라 출제하세요.
+              마음에 드는 단어가 없으면 새로고침으로 5개를 모두 바꿀 수 있습니다.
             </p>
           </div>
 
-          <form onSubmit={handleSetterSubmit} className="mt-6 space-y-3">
-            <div>
-              <label htmlFor="setter-word-input" className="sr-only">
-                출제할 정답 단어
-              </label>
-              <div className="relative">
-                <input
-                  id="setter-word-input"
-                  type={showWord ? 'text' : 'password'}
-                  value={customWord}
-                  onChange={(e) => {
-                    if (errorMessage) onClearError();
-                    setCustomWord(e.target.value);
-                  }}
-                  placeholder="정답 단어를 입력하세요 (예: 도서관)"
-                  maxLength={20}
-                  autoComplete="off"
-                  disabled={isBusy}
-                  className="min-h-12 w-full rounded-xl border-2 border-[#2B2857] bg-[#121026] py-3 pl-4 pr-12 text-base text-white placeholder:text-white/40 focus:border-[#6B61FF] focus:outline-none disabled:opacity-60"
+          <form onSubmit={handleSetterSubmit} className="mt-5 space-y-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold text-[#FFD21E]">
+                예시 단어 5개 중 1개 선택
+              </span>
+              <button
+                type="button"
+                disabled={isBusy || isLoadingCandidates}
+                onClick={() => {
+                  onClearError();
+                  setSelectedWord('');
+                  onRefreshCandidates();
+                }}
+                aria-label="예시 단어 5개 새로고침"
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl border-2 border-[#2B2857] bg-[#121026] px-3 py-1.5 text-xs font-extrabold text-white transition-colors hover:border-[#6B61FF] hover:text-[#FFD21E] focus-visible:outline-2 focus-visible:outline-[#FFD21E] disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 text-[#FF61D2] ${isLoadingCandidates ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
                 />
+                <span>{isLoadingCandidates ? '교체 중...' : '새로고침'}</span>
+              </button>
+            </div>
+
+            {isLoadingCandidates ? (
+              <div
+                aria-live="polite"
+                className="grid grid-cols-2 gap-2 sm:grid-cols-3"
+              >
+                {Array.from({ length: 5 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className={`flex min-h-11 items-center justify-center rounded-xl border-2 border-[#2B2857] bg-[#121026]/80 px-3 py-2 text-xs text-white/40 ${
+                      idx === 4 ? 'col-span-2 sm:col-span-1' : ''
+                    }`}
+                  >
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#6B61FF]" aria-hidden="true" />
+                  </div>
+                ))}
+              </div>
+            ) : candidatesError && setterCandidates.length === 0 ? (
+              <div
+                role="alert"
+                className="space-y-2.5 rounded-xl border-2 border-rose-400/80 bg-rose-500/10 p-3.5 text-center text-xs text-rose-100"
+              >
+                <p>{candidatesError}</p>
                 <button
                   type="button"
-                  onClick={() => setShowWord((prev) => !prev)}
-                  aria-label={showWord ? '입력한 단어 숨기기' : '입력한 단어 보기'}
-                  className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-white/70 transition-colors hover:bg-[#6B61FF] hover:text-white focus-visible:outline-2 focus-visible:outline-[#FFD21E]"
+                  onClick={onRefreshCandidates}
+                  className="inline-flex min-h-9 items-center justify-center gap-1.5 rounded-xl bg-[#FFD21E] px-3.5 py-1.5 text-xs font-extrabold text-[#121026] shadow-[0_3px_0_#9E7D00] hover:bg-[#FF61D2] whitespace-nowrap"
                 >
-                  {showWord ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>다시 불러오기</span>
                 </button>
               </div>
-            </div>
+            ) : (
+              <div
+                role="radiogroup"
+                aria-label="출제할 예시 단어 5개"
+                className="grid grid-cols-2 gap-2 sm:grid-cols-3"
+              >
+                {setterCandidates.map((word, idx) => {
+                  const isSelected = selectedWord === word;
+                  return (
+                    <button
+                      key={`${word}-${idx}`}
+                      type="button"
+                      role="radio"
+                      aria-checked={isSelected}
+                      disabled={isBusy}
+                      onClick={() => {
+                        if (errorMessage) onClearError();
+                        setSelectedWord(word);
+                      }}
+                      className={`flex min-h-11 items-center justify-center gap-1.5 rounded-xl border-2 px-3 py-2 text-sm font-extrabold transition-all focus-visible:outline-2 focus-visible:outline-[#FFD21E] disabled:cursor-not-allowed disabled:opacity-55 whitespace-nowrap ${
+                        idx === 4 ? 'col-span-2 sm:col-span-1' : ''
+                      } ${
+                        isSelected
+                          ? 'border-[#FFD21E] bg-[#FFD21E] text-[#121026] shadow-[0_3px_0_#9E7D00]'
+                          : 'border-[#2B2857] bg-[#121026] text-white hover:border-[#6B61FF] hover:text-[#FFD21E]'
+                      }`}
+                    >
+                      {isSelected && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+                      <span className="truncate">{word}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {candidatesError && setterCandidates.length > 0 && (
+              <p role="alert" className="text-xs font-semibold text-rose-300">
+                {candidatesError}
+              </p>
+            )}
 
             <button
               type="submit"
-              disabled={isBusy || customWord.trim().length === 0}
+              disabled={isBusy || isLoadingCandidates || !selectedWord}
               className="flex min-h-12 w-full items-center justify-center gap-2 rounded-2xl bg-[#6B61FF] px-5 py-3 text-sm font-extrabold text-white shadow-[0_4px_0_#433AB5] transition-all duration-150 hover:bg-[#FF61D2] hover:text-[#121026] hover:shadow-[0_4px_0_#A62983] active:translate-y-[2px] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#FFD21E] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
             >
               {isStartingSetter ? (
@@ -188,7 +273,9 @@ export function StartScreen({
                 </>
               ) : (
                 <>
-                  <span>게임 시작</span>
+                  <span>
+                    {selectedWord ? `'${selectedWord}' 출제 시작` : '추천 단어를 선택하세요'}
+                  </span>
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </>
               )}

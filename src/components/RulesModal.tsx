@@ -38,9 +38,9 @@ export function RulesModal({ open, onClose }: RulesModalProps) {
           <div>
             <h3 className="font-display text-xl font-bold text-[#6B61FF]">게임 1. 말결 (AI 유사어 추리)</h3>
             <p className="mt-1 text-white/75">
-              솔로 모드에서는 AI가 한국어 일반 명사 1개를 출제하고, 출제자 모드에서는 직접 입력한
-              단어가 마스킹됩니다. 힌트 단어를 입력하면 AI가 5단계 한국어 연상·의미 채점 기준표에 따라
-              유사도 점수(0%~100%)와 짧은 근거를 함께 제공합니다.
+              솔로 모드에서는 AI가 한국어 일반 명사 1개를 출제하고, 출제자 모드에서는 AI가 추천한
+              5개의 예시 단어 중 1개를 골라 마스킹된 문제로 출제합니다. 힌트 단어를 입력하면 AI가 5단계
+              한국어 연상·의미 채점 기준표에 따라 유사도 점수(0%~100%)와 짧은 근거를 함께 제공합니다.
             </p>
             <dl className="mt-2.5 space-y-1.5 border-t-2 border-[#2B2857] pt-2.5 text-xs">
               <div className="flex items-center justify-between gap-3">

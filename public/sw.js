@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'brain-survival-nf-v3';
+const CACHE_VERSION = 'brain-survival-nf-v4';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());

@@ -1,5 +1,6 @@
 import {
   normalizeKoreanWord,
+  pickCuratedCandidateWords,
   pickCuratedSoloWord,
   scoreBuiltInWordAssociation,
 } from '../data/wordChainBank';
@@ -390,6 +391,62 @@ async function generateSoloWordWithBrowserGemini(): Promise<string> {
   return parsedWord;
 }
 
+async function generateCandidatesWithBrowserGemini(excludeWords: string[]): Promise<string[]> {
+  const shuffledThemes = [...SOLO_THEMES].sort(() => Math.random() - 0.5).slice(0, 5);
+  const cleanExcludes = excludeWords
+    .map((w) => sanitizeDisplayWord(w).replace(/\s+/g, ''))
+    .filter(Boolean)
+    .slice(-40);
+  const excludeSet = new Set(cleanExcludes.map(normalizeKoreanWord));
+  const avoidCombined = [...new Set([...cleanExcludes, ...recentClientSoloWords])].slice(-45);
+  const avoidList = avoidCombined.length > 0 ? avoidCombined.join(', ') : '없음';
+
+  const prompt = `한국어 단어 유사도 추리 게임 '말결'의 출제자 모드에서 출제자가 선택할 서로 다른 주제의 한국어 일반 명사 후보 7개를 추천해줘.
+주제 힌트: ${shuffledThemes.join(', ')}
+조건:
+- 누구나 일상에서 잘 아는 한국어 일반 명사 (2~4글자 권장, 띄어쓰기 없이 한 단어)
+- 서로 의미나 범주가 겹치지 않도록 다양하게 구성
+- 고유명사, 브랜드명, 줄임말, 신조어, 전문 학술 용어 제외
+- 다음 단어는 절대 제외: ${avoidList}
+반드시 {"words": ["단어1", "단어2", "단어3", "단어4", "단어5", "단어6", "단어7"]} 형태의 JSON으로만 응답해줘.`;
+
+  const data = await callBrowserGeminiJson<{ words?: unknown }>(prompt);
+  const rawList = Array.isArray(data.words) ? data.words : [];
+
+  const seen = new Set<string>();
+  const picked: string[] = [];
+
+  for (const item of rawList) {
+    if (typeof item !== 'string') continue;
+    const clean = sanitizeDisplayWord(item).replace(/\s+/g, '');
+    if (!clean || clean.length < 1 || clean.length > 12) continue;
+    const norm = normalizeKoreanWord(clean);
+    if (seen.has(norm) || excludeSet.has(norm)) continue;
+    seen.add(norm);
+    picked.push(clean);
+    if (picked.length === 5) break;
+  }
+
+  if (picked.length < 5) {
+    for (const item of rawList) {
+      if (typeof item !== 'string') continue;
+      const clean = sanitizeDisplayWord(item).replace(/\s+/g, '');
+      if (!clean || clean.length < 1 || clean.length > 12) continue;
+      const norm = normalizeKoreanWord(clean);
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+      picked.push(clean);
+      if (picked.length === 5) break;
+    }
+  }
+
+  if (picked.length < 5) {
+    throw new Error('AI가 추천 단어 5개를 올바른 형식으로 생성하지 못했습니다. 다시 시도해 주세요.');
+  }
+
+  return picked;
+}
+
 async function scoreHintWithBrowserGemini(
   targetWord: string,
   hintWord: string,
@@ -470,6 +527,52 @@ async function startClientSession(
     maskedCount: Math.max(2, Math.min(8, targetWord.length)),
     engine,
   };
+}
+
+export async function fetchSetterWordCandidates(
+  excludeWords: string[] = [],
+): Promise<{ words: string[]; engine: WordChainEngineMode }> {
+  const cleanExcludes = excludeWords
+    .map((w) => sanitizeDisplayWord(w).replace(/\s+/g, ''))
+    .filter(Boolean)
+    .slice(-40);
+
+  if (cachedBackendAvailable !== false) {
+    try {
+      const data = await postBackendJson<{ words?: unknown }>('/api/game/candidates', {
+        excludeWords: cleanExcludes,
+      });
+      const words = Array.isArray(data.words)
+        ? data.words
+            .filter((w): w is string => typeof w === 'string')
+            .map((w) => sanitizeDisplayWord(w))
+            .filter(Boolean)
+            .slice(0, 5)
+        : [];
+
+      if (words.length !== 5) {
+        throw new Error('서버에서 추천 단어 5개를 불러오지 못했습니다.');
+      }
+
+      cachedBackendAvailable = true;
+      cachedServerHasKey = true;
+      return { words, engine: 'backend' };
+    } catch (err) {
+      if (!(err instanceof StaticHostFallbackError)) {
+        throw err;
+      }
+      cachedBackendAvailable = false;
+      cachedServerHasKey = false;
+    }
+  }
+
+  if (getStoredGeminiApiKey()) {
+    const words = await generateCandidatesWithBrowserGemini(cleanExcludes);
+    return { words, engine: 'client-ai' };
+  }
+
+  const words = pickCuratedCandidateWords(cleanExcludes, 5);
+  return { words, engine: 'client-local' };
 }
 
 export async function startWordChainGame(params: {
